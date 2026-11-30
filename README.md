@@ -101,7 +101,7 @@ ffmpeg -i 高光时刻2.mp4 -filter:v "select='gt(scene,0.2)',showinfo" -f null 
 
 ---
 
-## 三、方案 A：一条 ffmpeg 命令搞定
+## 三、ffmpeg 命令
 
 ### 3.1 完整脚本(bash部分不支持，推荐 make_reel.py)
 
@@ -362,21 +362,6 @@ if __name__ == "__main__":
 
 ---
 
-## 四、方案 B：Pillow 图层 + ffmpeg 编码，完整复刻五幕
-
-思路很简单：**Python 只负责"画"，ffmpeg 只负责"编码"**。Python 用 Pillow 逐帧合成 RGB 图像，通过管道以 rawvideo 喂给 ffmpeg。没有中间文件、没有浏览器、没有 GPU。
-
-```python
-cmd = ["ffmpeg", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24",
-       "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-",
-       "-c:v", "libx264", "-preset", "medium", "-crf", "19",
-       "-pix_fmt", "yuv420p", "-movflags", "+faststart", out]
-pr = subprocess.Popen(cmd, stdin=subprocess.PIPE)
-for frame in all_frames():
-    pr.stdin.write(frame.convert("RGB").tobytes())
-pr.stdin.close(); pr.wait()
-```
-
 每一幕就是一个 generator，主流程把它们串起来。完整代码见附件 `reel_engine.py`，这里只讲四个关键技术点。
 
 ### 4.1 数字开场：文字当遮罩
@@ -511,27 +496,6 @@ def ease_back(t):   s = 1.70158                            # 卡片落位的轻�
 - 容器里必须显式装中文字体，不要依赖系统默认。本文用的是 `NotoSansCJK-Black.ttc`（正文/装饰）和 `NotoSerifCJK-Black.ttc`（标题）。
 - `drawtext` 里的文案如果来自用户输入（比如鸟的昵称），**必须转义** `:` `'` `\` `%`，否则会破坏 filtergraph 语法，甚至成为注入点。更稳妥的做法是走 `textfile=` 参数从文件读。
 - 参考片的红色手写体在开源字体里没有等价物。如果要那个味道，得单独采购一款可商用的中文手写/毛笔字体——这是唯一一处"钱能解决但代码不能"的地方。
-
----
-
-## 六、踩坑清单(来自社区)
-
-| 坑 | 症状 | 解法 |
-|---|---|---|
-| `zoompan` 不写 `fps` | 时长变长、转场错位 | 显式 `fps=30` |
-| `zoompan` 直接对原图缩放 | 画面一格一格跳 | 先 `scale` 到输出 2 倍再进 `zoompan` |
-| `xfade` 的 offset 用了相对值 | 后半段黑屏 | offset = `(DUR-XF) * i` 绝对时间 |
-| 两路 SAR 不一致 | `xfade` 直接报错 | 每路都加 `setsar=1` |
-| 输出尺寸有奇数边 | yuv420p 编码失败 | `crop=2*floor(iw/2):2*floor(ih/2)` |
-| 静态图没给 `-t` | 第一帧就 EOF | `-loop 1 -t DUR` |
-| PIL 透视系数填反 | 卡片往反方向倾斜 | `transform` 要的是目标→源的**逆**变换 |
-| 逐帧重算不变图层 | 帧生成慢 3 倍 | 背景虚化、卡片本体一律缓存 |
-| 全线性缓动 | 观感像 PPT 切页 | 至少上 `ease_out` / `ease_in_out` / `ease_back` |
-| 按分数取 Top-10 | 同一只鸟出现 8 次 | 加物种/日期多样性硬约束 |
-| 用几何中心裁切 | 鸟被裁掉一半 | 用检测框中心作为裁切中心 |
-| 忘记 `exif_transpose` | 竖拍照片横过来 | 预处理第一步就修正 |
-| 用户文案直接进 `drawtext` | filtergraph 语法炸掉 | 转义或走 `textfile=` |
-| 想直接复用剪映模板 | 素材版权 + 模板版权双重风险 | 从零复刻视觉语言，不碰模板文件 |
 
 ---
 
